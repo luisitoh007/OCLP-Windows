@@ -1,0 +1,9 @@
+* text=auto
+
+# O cmd.exe precisa de CRLF (com LF os rótulos de "goto" podem falhar)
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# O /bin/sh do Mac precisa de LF
+*.sh text eol=lf
+*.command text eol=lf

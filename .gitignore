@@ -1,0 +1,22 @@
+# Pacotes grandes: a ferramenta baixa e confere sozinha (SHA-256 do GitHub do OCLP)
+*.pkg
+*.dmg
+*.zip.part
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Ferramentas e rascunhos locais de desenvolvimento
+/_tools/
+/_analysis/
+
+# Saídas e registros
+*.log
+/saida/
+/Build-Folder/
+
+# Sistema
+.DS_Store
+Thumbs.db
+desktop.ini
