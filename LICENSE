@@ -2,10 +2,6 @@ BSD 3-Clause License
 
 Copyright (c) 2026, luisitoh007 and contributors
 
-This license covers the files in the OpenCore-Patcher-Windows folder. The
-OpenCore-Legacy-Patcher-3.0.0-rc.5 folder holds the unmodified OpenCore Legacy
-Patcher sources, which keep their own license (see LICENSE.txt in that folder).
-
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:
 

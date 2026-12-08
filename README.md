@@ -74,6 +74,7 @@ próxima pessoa.
 - **OpenCore** e o protocolo de download da Recuperação (`macrecovery.py`):
   [acidanthera](https://github.com/acidanthera/OpenCorePkg), BSD-3-Clause.
 - **A ferramenta para Windows** (`OpenCore-Patcher-Windows/`): licença BSD-3-Clause, veja
-  [`LICENSE`](LICENSE).
+  [`LICENSE`](LICENSE). Esse arquivo vale só para a ferramenta; a pasta dos sources do OCLP
+  mantém a licença própria.
 
 macOS é marca registrada da Apple Inc. Este projeto não tem relação com a Apple nem com a Dortania.
