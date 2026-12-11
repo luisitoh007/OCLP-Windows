@@ -16,12 +16,15 @@ import gzip
 import json
 import zlib
 import base64
+import time
+import socket
 import struct
 import hashlib
 import logging
 import datetime
 import plistlib
 import threading
+import http.client
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ElementTree
@@ -135,13 +138,86 @@ def signing_window(package: Path) -> tuple:
     return max(start for start, _ in windows), min(end for _, end in windows)
 
 
-def _get(url: str, timeout: int = 120) -> bytes:
+def _create_ipv4_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None, *args, **kwargs):
+    """socket.create_connection restricted to IPv4 addresses."""
+    host, port = address
+    last_error = None
+    for family, kind, proto, _name, sockaddr in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM):
+        sock = socket.socket(family, kind, proto)
+        try:
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sockaddr)
+            return sock
+        except OSError as error:
+            last_error = error
+            sock.close()
+    raise last_error or OSError(f"{host} não tem endereço IPv4")
+
+
+class _IPv4HTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _create_ipv4_connection
+
+
+class _IPv4HTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _create_ipv4_connection
+
+
+class _IPv4HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_IPv4HTTPConnection, req)
+
+
+class _IPv4HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_IPv4HTTPSConnection, req, context=self._context)
+
+
+_IPV4_OPENER = urllib.request.build_opener(_IPv4HTTPHandler(), _IPv4HTTPSHandler())
+_network = {"ipv4_only": False}
+
+
+def _urlopen(request: urllib.request.Request, timeout: int):
+    """
+    urlopen that can be switched to IPv4 only. Some of Apple's CDN addresses
+    reset the TLS handshake from some networks (seen on IPv6: WinError 10054 on
+    every try), and urllib never tries the next address once TCP connects.
+    """
+    if _network["ipv4_only"]:
+        return _IPV4_OPENER.open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _connection_failed() -> None:
+    """After a failed connection, the next one uses the other address order (system default <-> IPv4 only)."""
+    _network["ipv4_only"] = not _network["ipv4_only"]
+
+
+def _get(url: str, timeout: int = 120, attempts: int = 5) -> bytes:
+    """
+    GET with retries. Apple's swdist.apple.com sits behind several CDN addresses
+    and some of them reset the TLS handshake (WinError 10054), so a single
+    failure says nothing about whether the file exists. HTTP 4xx is final.
+    """
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.read()
-    except (urllib.error.URLError, OSError) as error:
-        raise InstallerError(f"Falha ao acessar {url}: {error}") from error
+    for attempt in range(attempts):
+        try:
+            with _urlopen(request, timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code < 500 or attempt == attempts - 1:
+                raise InstallerError(f"Falha ao acessar {url}: {error}") from error
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
+            _connection_failed()
+            if attempt == attempts - 1:
+                raise InstallerError(f"Falha ao acessar {url} ({attempts} tentativas): {error}") from error
+        time.sleep(2 ** attempt)
 
 
 def _version_key(version: str) -> list:
@@ -170,6 +246,7 @@ def find_full_installer(release: recovery.MacOSRelease) -> FullInstaller:
         raise InstallerError(f"Não foi possível ler o catálogo de instaladores da Apple ({last_error}).")
 
     best = None
+    unread = []
     for product_id, product in products.items():
         package = next(package for package in product["Packages"] if package["URL"].endswith(PACKAGE_NAME))
         distributions = product.get("Distributions", {})
@@ -178,7 +255,8 @@ def find_full_installer(release: recovery.MacOSRelease) -> FullInstaller:
             continue
         try:
             text = _get(distribution).decode("utf-8", errors="replace")
-        except InstallerError:
+        except InstallerError as error:
+            unread.append((product_id, error))
             continue
         version = re.search(r"<key>VERSION</key>\s*<string>([^<]+)</string>", text)
         build = re.search(r"<key>BUILD</key>\s*<string>([^<]+)</string>", text)
@@ -199,7 +277,16 @@ def find_full_installer(release: recovery.MacOSRelease) -> FullInstaller:
         if best is None or _version_key(candidate.version) > _version_key(best.version):
             best = candidate
 
+    if unread:
+        logging.info(f"- {len(unread)} de {len(products)} instaladores do catálogo não puderam ser identificados "
+                     f"(falha de conexão com a Apple); o escolhido pode não ser o mais novo")
     if best is None:
+        if unread:
+            raise InstallerError(
+                f"Não foi possível consultar a Apple sobre {len(unread)} dos {len(products)} instaladores do catálogo, "
+                f"e nenhum dos outros é do {release.name}. Verifique a internet e tente de novo. "
+                f"Último erro: {unread[-1][1]}"
+            )
         raise InstallerError(f"A Apple não oferece mais o instalador completo do {release.name} no catálogo.")
     return best
 
@@ -278,15 +365,86 @@ def _repair(path: Path, installer: FullInstaller, bad: list, cancel: threading.E
             if cancel is not None and cancel.is_set():
                 raise Cancelled("Cancelado")
             headers = {"User-Agent": USER_AGENT, "Range": f"bytes={offset}-{offset + length - 1}"}
-            try:
-                with urllib.request.urlopen(urllib.request.Request(installer.url, headers=headers), timeout=120) as response:
-                    data = response.read() if response.status == 206 else b""
-            except (urllib.error.URLError, OSError) as error:
-                raise InstallerError(f"Falha ao baixar de novo um trecho do instalador: {error}") from error
+            for attempt in range(DOWNLOAD_ATTEMPTS):
+                try:
+                    with _urlopen(urllib.request.Request(installer.url, headers=headers), 120) as response:
+                        data = response.read() if response.status == 206 else b""
+                    break
+                except urllib.error.HTTPError as error:
+                    raise InstallerError(f"Falha ao baixar de novo um trecho do instalador: {error}") from error
+                except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
+                    _connection_failed()
+                    if attempt == DOWNLOAD_ATTEMPTS - 1:
+                        raise InstallerError(f"Falha ao baixar de novo um trecho do instalador: {error}") from error
+                    time.sleep(min(2 ** attempt, 30))
             if len(data) != length:
                 raise InstallerError("O servidor da Apple não devolveu o trecho pedido do instalador.")
             handle.seek(offset)
             handle.write(data)
+
+
+DOWNLOAD_ATTEMPTS = 8  # consecutive failures without a single new byte before giving up
+
+
+def _download_resuming(installer: FullInstaller, part: Path, report_download=None, cancel: threading.Event = None) -> None:
+    """
+    Fills `part` up to installer.size, reconnecting with a Range request after
+    every refused or dropped connection. Apple's CDN addresses sometimes reset
+    the TLS handshake (WinError 10054); a new connection usually lands on a
+    healthy one. Gives up after DOWNLOAD_ATTEMPTS failures in a row with no progress.
+    """
+    failures = 0
+    announced = False
+    while True:
+        offset = part.stat().st_size if part.exists() else 0
+        if offset >= installer.size:
+            return
+        if not announced:
+            logging.info(f"- Baixando o instalador do {installer.title} ({installer.size / 2 ** 30:.1f} GB)"
+                         + (f", continuando de {offset / 2 ** 30:.1f} GB" if offset else ""))
+            announced = True
+        headers = {"User-Agent": USER_AGENT}
+        if offset:
+            headers["Range"] = f"bytes={offset}-"
+        start = offset
+        try:
+            with _urlopen(urllib.request.Request(installer.url, headers=headers), 60) as response:
+                if offset and response.status != 206:
+                    offset = start = 0
+                with part.open("ab" if offset else "wb") as part_file:
+                    written = offset
+                    while True:
+                        if cancel is not None and cancel.is_set():
+                            raise Cancelled("Cancelado")
+                        block = response.read(2 ** 20)
+                        if not block:
+                            break
+                        part_file.write(block)
+                        written += len(block)
+                        if report_download:
+                            report_download(written, installer.size)
+            if written >= installer.size:
+                return
+            error = "o servidor encerrou a conexão antes do fim"
+        except urllib.error.HTTPError as http_error:
+            if http_error.code < 500:
+                raise InstallerError(f"Falha ao baixar o instalador: {http_error}") from http_error
+            error = http_error
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as os_error:
+            # HTTPException covers IncompleteRead: the server closed cleanly before Content-Length
+            error = os_error
+            _connection_failed()
+        progressed = (part.stat().st_size if part.exists() else 0) > start
+        failures = 0 if progressed else failures + 1
+        if failures >= DOWNLOAD_ATTEMPTS:
+            raise InstallerError(f"Falha ao baixar o instalador ({failures} tentativas seguidas sem progresso): {error}. "
+                                 f"Rode de novo para continuar de onde parou.")
+        wait = min(2 ** failures, 30)
+        logging.info(f"- Conexão com a Apple falhou ({error}); tentando de novo em {wait} s")
+        for _ in range(wait):
+            if cancel is not None and cancel.is_set():
+                raise Cancelled("Cancelado")
+            time.sleep(1)
 
 
 def download_full_installer(installer: FullInstaller, cache_dir: Path, progress=None, cancel: threading.Event = None) -> Path:
@@ -320,38 +478,9 @@ def download_full_installer(installer: FullInstaller, cache_dir: Path, progress=
     metadata.write_text(json.dumps({**asdict(installer), "verified": False}, indent=2), encoding="utf-8")
 
     if not package.is_file():
-        offset = part.stat().st_size if part.exists() else 0
-        if offset > installer.size:
+        if part.exists() and part.stat().st_size > installer.size:
             part.unlink()
-            offset = 0
-        if offset < installer.size:
-            logging.info(f"- Baixando o instalador do {installer.title} ({installer.size / 2 ** 30:.1f} GB)" + (f", continuando de {offset / 2 ** 30:.1f} GB" if offset else ""))
-            headers = {"User-Agent": USER_AGENT}
-            if offset:
-                headers["Range"] = f"bytes={offset}-"
-            try:
-                response = urllib.request.urlopen(urllib.request.Request(installer.url, headers=headers), timeout=60)
-            except (urllib.error.URLError, OSError) as error:
-                raise InstallerError(f"Falha ao baixar o instalador: {error}") from error
-            with response:
-                if offset and response.status != 206:
-                    offset = 0
-                report_download = report("download")
-                with part.open("ab" if offset else "wb") as part_file:
-                    written = offset
-                    while True:
-                        if cancel is not None and cancel.is_set():
-                            raise Cancelled("Cancelado")
-                        try:
-                            block = response.read(2 ** 20)
-                        except OSError as error:
-                            raise InstallerError(f"A conexão caiu durante o download ({error}). Rode de novo para continuar de onde parou.") from error
-                        if not block:
-                            break
-                        part_file.write(block)
-                        written += len(block)
-                        if report_download:
-                            report_download(written, installer.size)
+        _download_resuming(installer, part, report("download"), cancel)
         if part.stat().st_size != installer.size:
             raise InstallerError("O download terminou antes do fim do arquivo. Rode de novo para continuar de onde parou.")
         part.rename(package)
