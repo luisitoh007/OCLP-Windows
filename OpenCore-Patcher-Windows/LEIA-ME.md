@@ -31,9 +31,9 @@ Só precisa do Python 3 ([python.org/downloads](https://www.python.org/downloads
 
 ### No Mac
 
-> **macOS Sonoma ou mais novo:** crie o pendrive no [modo direto](#modo-direto-igual-ao-pendrive-do-oclp-original-sem-terminal)
-> (caixa *Pendrive inicia direto no instalador*). A Recuperação do Sonoma não abre as partições
-> FAT32 e exFAT que o Windows grava, e os passos abaixo param no `No such file or directory`.
+> **macOS Sonoma ou mais novo:** a ferramenta grava o pendrive no [modo direto](#modo-direto-igual-ao-pendrive-do-oclp-original-sem-terminal)
+> sozinha, e os passos no Mac são os daquela seção. A Recuperação do Sonoma não abre as partições
+> FAT32 e exFAT que o Windows grava, então os passos abaixo valem só até o Ventura.
 
 1. Conecte o pendrive, ligue segurando **Option (Alt)** e escolha **EFI Boot**.
 2. No menu do OpenCore, escolha **OPENCORE (dmg)**: é a Recuperação do macOS.
@@ -120,7 +120,7 @@ disco válida: o app "Install macOS" que já vem na Recuperação o usa quando e
 kernel, e o 14.4 tirou os kexts antigos. A Recuperação dessas versões não monta as duas partições
 do pendrive (`diskutil mount` falha; visto num MacBookAir7,2 com a Recuperação do Sonoma 14.8.9).
 A do Ventura ainda monta, e foi assim que o MacBookAir6,2 instalou. Para Sonoma, Sequoia e
-Tahoe, use o modo direto.
+Tahoe, a ferramenta usa o modo direto sozinha e recusa `--installer-mode terminal`.
 
 | Partição | Formato | Conteúdo |
 | --- | --- | --- |
@@ -159,7 +159,8 @@ No Mac, neste modo:
 3. Apague o disco interno no Utilitário de Disco (APFS, Mapa de Partição GUID, `Macintosh HD`).
 4. Escolha **Install macOS ...** na lista e instale. Não precisa de internet nem de Terminal.
 
-Ative com a caixa *Pendrive inicia direto no instalador* na janela, ou `--installer-mode direct`.
+Do Sonoma em diante a ferramenta usa este modo sozinha (na janela, a caixa *Pendrive inicia direto
+no instalador* fica marcada). Até o Ventura, ative com essa caixa ou com `--installer-mode direct`.
 Limites: só partições GPT, e não cobre Macs com chip T2 (faltam os manifestos de boot por modelo).
 
 Sem a opção do instalador completo, o pendrive tem só a partição `OPENCORE`, e o `instalar.sh`
@@ -196,6 +197,7 @@ downloading important content"*; o script contorna isso.
 - `--disk N` formata o disco N (pede confirmação digitada).
 - `--full-installer` (só com `--disk`) inclui o instalador completo na segunda partição.
 - `--installer-mode direct` (só com `--disk`) grava o volume HFS+ que inicia direto no instalador.
+  O padrão, `auto`, já faz isso do Sonoma em diante; `terminal` só serve até o Ventura.
 - `--no-patcher` não leva o app do OpenCore Legacy Patcher (veja *Pós-instalação*).
 - `--auto-post-install` aplica os patches dentro do instalador da Apple, como o OCLP original
   (leva também o `AutoPkg-Assets.pkg`). Não recomendado: veja *Pós-instalação*.

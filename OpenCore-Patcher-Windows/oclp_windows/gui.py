@@ -57,10 +57,12 @@ class App:
         self.bootx64_var = tk.BooleanVar(value=False)
         self.full_installer_var = tk.BooleanVar(value=True)
         self.direct_var = tk.BooleanVar(value=False)
+        self.direct_choice = False  # what the user ticked; from Sonoma on the box is forced on
         self.patcher_var = tk.BooleanVar(value=True)
         self.status_var = tk.StringVar(value="Pronto.")
 
         self._build_window()
+        self._sync_direct_box()
 
         handler = _QueueHandler(self.events)
         logging.getLogger().addHandler(handler)
@@ -129,8 +131,9 @@ class App:
         ttk.Checkbutton(frame, text="Incluir o instalador completo do macOS (baixa ~12 GB; o Mac instala sem internet; pendrive de 16 GB ou mais)",
                         variable=self.full_installer_var, command=self._update_hints).grid(row=0, column=0, columnspan=3, sticky="w")
         self.target_var.trace_add("write", lambda *_args: self._update_hints())
-        ttk.Checkbutton(frame, text="Pendrive inicia direto no instalador, como o do OCLP original, sem o passo do Terminal (necessário a partir do Sonoma)",
-                        variable=self.direct_var, command=self._update_hints).grid(row=1, column=0, columnspan=3, sticky="w")
+        self.direct_check = ttk.Checkbutton(frame, text="Pendrive inicia direto no instalador, como o do OCLP original, sem o passo do Terminal (sempre, a partir do Sonoma)",
+                                            variable=self.direct_var, command=self._direct_toggled)
+        self.direct_check.grid(row=1, column=0, columnspan=3, sticky="w")
         ttk.Checkbutton(frame, text="Levar o app OpenCore Legacy Patcher no pendrive, para os patches depois da instalação sem internet (baixa ~1 GB na primeira vez)",
                         variable=self.patcher_var).grid(row=2, column=0, columnspan=3, sticky="w")
         ttk.Checkbutton(frame, text="Mostrar a Recuperação direto no menu do OpenCore", variable=self.show_recovery_var).grid(row=3, column=0, sticky="w")
@@ -168,9 +171,26 @@ class App:
                 return release
         return None
 
+    def _direct_toggled(self) -> None:
+        self.direct_choice = self.direct_var.get()
+        self._update_hints()
+
+    def _sync_direct_box(self) -> None:
+        # Sonoma's Recovery cannot open the drive's FAT32/exFAT partitions: no Terminal mode from there on
+        direct_check = getattr(self, "direct_check", None)
+        if direct_check is None:
+            return
+        if workflow.resolve_installer_mode(self._selected_release()) == "direct":
+            self.direct_var.set(True)
+            direct_check.configure(state="disabled")
+        else:
+            self.direct_var.set(self.direct_choice)
+            direct_check.configure(state="normal")
+
     def _update_hints(self) -> None:
         model = self._selected_model()
         release = self._selected_release()
+        self._sync_direct_box()
         if model is None:
             return
         summary = self.builder.model_summary(model)
@@ -258,7 +278,7 @@ class App:
                 return
             request.disk = self.disks[index]
             request.full_installer = self.full_installer_var.get() and request.release is not None
-            request.installer_mode = "direct" if request.full_installer and self.direct_var.get() else "terminal"
+            request.installer_mode = "direct" if request.full_installer and self.direct_var.get() else "auto"
             if not messagebox.askyesno(
                 "Apagar o pendrive?",
                 f"TODOS os dados deste disco serão APAGADOS:\n\n{request.disk.describe()}\n\nDeseja continuar?",

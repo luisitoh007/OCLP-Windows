@@ -23,6 +23,10 @@ HFS+ volume (full installer in "direct" mode): the same bootable installer
 volume Apple's createinstallmedia makes, written raw by installmedia.py. The
 Mac then starts straight into the installer and no Terminal step is needed.
 
+"auto" (the default) picks "direct" from macOS Sonoma on and "terminal" before.
+Sonoma's Recovery cannot mount FAT32 or exFAT (see _media_scripts), so a
+"terminal" drive is a dead end there and is refused.
+
 For the post-install part (see patcherpkg.py and postinstall.py) the drive also carries:
 
     aplicar-patches.sh, desfazer-patches.sh    on the FAT32 volume, for Macs that need root patches:
@@ -52,7 +56,8 @@ from .builder import Builder, BuildOptions, BuildResult
 
 README_NAME = "LEIA-ME.txt"
 COPY_BLOCK = 4 * 2 ** 20
-INSTALLER_MODES = ("terminal", "direct")
+INSTALLER_MODES = ("auto", "terminal", "direct")
+DIRECT_FROM_MAJOR = 14  # macOS Sonoma: its Recovery no longer mounts the FAT32/exFAT partitions "terminal" mode relies on
 
 
 class WorkflowError(Exception):
@@ -61,6 +66,17 @@ class WorkflowError(Exception):
 
 class Cancelled(WorkflowError):
     pass
+
+
+def resolve_installer_mode(release: recovery.MacOSRelease, mode: str = "auto") -> str:
+    """
+    'terminal' or 'direct' for a drive carrying the full installer of 'release'.
+    """
+    if mode not in INSTALLER_MODES:
+        raise WorkflowError(f"Modo de instalador desconhecido: {mode}")
+    if mode != "auto":
+        return mode
+    return "direct" if release is not None and release.major >= DIRECT_FROM_MAJOR else "terminal"
 
 
 @dataclass
@@ -73,7 +89,8 @@ class Request:
     volume: str = None                      # ... or use this existing FAT32 volume (ex. 'E')
     folder: Path = None                     # ... or just lay the files out in a folder
     full_installer: bool = False            # also carry the full macOS installer (needs 'disk')
-    installer_mode: str = "terminal"        # 'terminal': package on exFAT + instalar.sh; 'direct': bootable installer volume
+    installer_mode: str = "auto"            # 'terminal': package on exFAT + instalar.sh; 'direct': bootable installer volume;
+                                            # 'auto': 'direct' from Sonoma on (resolve_installer_mode)
     patcher_packages: bool = True           # carry OpenCore Legacy Patcher's packages for the post-install part (drive targets)
     auto_post_install: bool = False         # also AutoPkg-Assets.pkg: root patches inside Apple's installer (see module docstring)
     verify: bool = True
@@ -587,11 +604,20 @@ def run(request: Request, builder: Builder = None, progress=None, cancel: thread
         raise WorkflowError("Escolha uma versão do macOS para incluir o instalador completo.")
     if request.full_installer and request.disk is None:
         raise WorkflowError("O instalador completo precisa de uma partição própria: escolha a opção de formatar o pendrive.")
-    if request.installer_mode not in INSTALLER_MODES:
-        raise WorkflowError(f"Modo de instalador desconhecido: {request.installer_mode}")
-    direct = request.full_installer and request.installer_mode == "direct"
+    mode = resolve_installer_mode(request.release, request.installer_mode)
+    needs_direct = request.release is not None and request.release.major >= DIRECT_FROM_MAJOR
+    if request.full_installer and needs_direct and mode == "terminal":
+        raise WorkflowError(
+            f"O modo Terminal não funciona no {request.release.name}: a Recuperação dele não abre as partições "
+            "FAT32 e exFAT do pendrive. Use o pendrive que inicia direto no instalador (--installer-mode direct)."
+        )
+    direct = request.full_installer and mode == "direct"
     if direct and request.scheme != "gpt":
-        raise WorkflowError("O pendrive que inicia direto no instalador usa partições GPT; não combine com MBR.")
+        reason = f" O {request.release.name} só instala por esse pendrive." if needs_direct else ""
+        raise WorkflowError("O pendrive que inicia direto no instalador usa partições GPT; não combine com MBR." + reason)
+    if direct and request.installer_mode == "auto":
+        logging.info(f"- {request.release.name}: o pendrive vai iniciar direto no instalador (a Recuperação do "
+                     "Sonoma em diante não abre as partições FAT32/exFAT que o modo Terminal usa)")
 
     install_media = None
     boot_mb = None
