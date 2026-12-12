@@ -176,8 +176,9 @@ downloading important content"*; o script contorna isso.
 - O EFI é montado com os **padrões do OCLP para o modelo de fábrica**. Peças trocadas
   (placa de vídeo, Wi-Fi, SSD NVMe em Mac Pro/iMac) só são detectadas rodando o OCLP no próprio Mac.
 - Os patches de sistema (Root Patch) são aplicados no Mac, pelo app original do OCLP que o
-  pendrive leva, por meio do `aplicar-patches.sh` (testado num MacBookAir6,2 com Ventura 13.7.8).
-  A parte automática do OCLP original (`--auto-post-install`) falhou nesse mesmo Mac; veja
+  pendrive leva, por meio do `aplicar-patches.sh` (testado num MacBookAir6,2 com Ventura 13.7.8 e
+  num MacBookAir7,2 com Sonoma 14.8.9).
+  A parte automática do OCLP original (`--auto-post-install`) falhou no MacBookAir6,2; veja
   *Pós-instalação*.
 
 ## Linha de comando
