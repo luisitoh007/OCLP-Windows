@@ -6,7 +6,7 @@ the Mac boots straight into the installer from. This module lays out the same
 volume from InstallAssistant.pkg alone, reading every piece in place:
 
     /Install macOS <name>.app/...                       from the package Payload
-    /Install macOS <name>.app/Contents/SharedSupport/SharedSupport.dmg
+    /Install macOS <name>.app/Contents/SharedSupport/SharedSupport.dmg   the whole InstallAssistant.pkg (see below)
     /BaseSystem/BaseSystem.dmg, BaseSystem.chunklist     Recovery system the Mac boots
     /System/Library/CoreServices/boot.efi                Apple's boot loader (bootbase.efi)
     /System/Library/CoreServices/SystemVersion.plist, PlatformSupport.plist, BridgeVersion.*
@@ -19,6 +19,15 @@ volume from InstallAssistant.pkg alone, reading every piece in place:
 The file list comes from the strings of createinstallmedia itself and of the
 Recovery's launcher, which only offers the installer on the media when the Mac
 was image-booted (root-dmg) from a volume carrying .IAPhysicalMedia.
+
+SHARED_SUPPORT_IS_PACKAGE: Apple's own postinstall (Scripts/postinstall_actions/
+link_shared_support.bash) hard-links or copies the *entire* InstallAssistant.pkg to
+Contents/SharedSupport/SharedSupport.dmg. The package is a xar whose last member is
+the disk image, laid out so the whole file still mounts as a dmg, and the installer
+checks it as a "pkgdmg", signature included. The bare SharedSupport.dmg member mounts
+fine but fails that check: osinstallersetupd logs "pkgdmg validation has failed" and
+the installer says it is damaged (seen with Sonoma 14.8.9 on a MacBookAir7,2, and
+earlier with Ventura on a MacBookAir6,2).
 
 Not covered: the per-model boot manifests Macs with a T2 chip need.
 """
@@ -98,6 +107,8 @@ class InstallMedia:
         self.shared = members["SharedSupport.dmg"]
         if not self.shared.stored:
             raise MediaError("O SharedSupport.dmg está comprimido dentro do pkg, o que esta ferramenta não suporta.")
+        # What goes into the app's SharedSupport folder: the package file itself
+        self.shared_support_size = self.package.stat().st_size
 
         self.entries = self._application(members["Payload"])
         apps = sorted({entry.path.split("/")[0] for entry in self.entries})
@@ -171,7 +182,8 @@ class InstallMedia:
     # -- content sources -----------------------------------------------------
 
     def _shared_support(self):
-        source = containers.Slice(self.package, self.shared.offset, self.shared.length)
+        # The whole package, not its SharedSupport.dmg member: see SHARED_SUPPORT_IS_PACKAGE
+        source = containers.Slice(self.package, 0, self.shared_support_size)
         try:
             offset = 0
             while offset < source.size:
@@ -229,7 +241,7 @@ class InstallMedia:
                 raise MediaError(f"Tipo de arquivo inesperado dentro do app do instalador: {entry.path}")
 
         volume.add_dir(f"{app}/Contents/SharedSupport")
-        volume.add_file(f"{app}/Contents/SharedSupport/SharedSupport.dmg", self.shared.length, self._shared_support)
+        volume.add_file(f"{app}/Contents/SharedSupport/SharedSupport.dmg", self.shared_support_size, self._shared_support)
 
         volume.add_dir("BaseSystem")
         volume.add_file("BaseSystem/BaseSystem.dmg", self.base_system_size, self._base_system)

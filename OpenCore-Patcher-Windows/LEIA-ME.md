@@ -31,6 +31,10 @@ Só precisa do Python 3 ([python.org/downloads](https://www.python.org/downloads
 
 ### No Mac
 
+> **macOS Sonoma ou mais novo:** crie o pendrive no [modo direto](#modo-direto-igual-ao-pendrive-do-oclp-original-sem-terminal)
+> (caixa *Pendrive inicia direto no instalador*). A Recuperação do Sonoma não abre as partições
+> FAT32 e exFAT que o Windows grava, e os passos abaixo param no `No such file or directory`.
+
 1. Conecte o pendrive, ligue segurando **Option (Alt)** e escolha **EFI Boot**.
 2. No menu do OpenCore, escolha **OPENCORE (dmg)**: é a Recuperação do macOS.
 3. No Utilitário de Disco, mostre todos os dispositivos e apague o disco interno em **APFS**, com
@@ -75,6 +79,8 @@ o pendrive leva na partição `OPENCORE`:
   `diagnostico/patch-*` no pendrive.
 - **`desfazer-patches.sh`**: para um Mac que trava na maçã depois dos patches. Na Recuperação
   (EFI Boot > OPENCORE (dmg) > Utilitários > Terminal): `sh /Volumes/OPENCORE/desfazer-patches.sh`.
+  No Sonoma ou mais novo, use a cópia do volume do instalador (modo direto), por exemplo
+  `sh "/Volumes/Image Volume/desfazer-patches.sh"` iniciando pela entrada **Install macOS ...**.
   Segue o procedimento do OCLP (volta ao último snapshot selado da Apple e limpa
   `/Library/Extensions`) e guarda logs e relatórios de pânico em `diagnostico/desfazer-*`.
 
@@ -103,30 +109,44 @@ O OCLP original transforma o `InstallAssistant.pkg` em um pendrive que inicia di
 usando o `createinstallmedia` da Apple, que só existe no macOS e grava em HFS+, formato que o
 Windows não escreve. Esta ferramenta tem dois modos:
 
-### Modo Terminal (padrão, já testado em um Mac)
+### Modo Terminal (padrão; só até o macOS Ventura)
 
 O `InstallAssistant.pkg` vai inteiro para uma segunda partição (exFAT), e o instalador é aberto
 pela Recuperação com o comando `sh /Volumes/OPENCORE/instalar.sh`. O pkg também é uma imagem de
 disco válida: o app "Install macOS" que já vem na Recuperação o usa quando ele é colocado em
 `Contents/SharedSupport/SharedSupport.dmg`, que é o que o script faz.
 
+**Não serve a partir do Sonoma.** No Sonoma a Apple passou o FAT32 e o exFAT para serviços fora do
+kernel, e o 14.4 tirou os kexts antigos. A Recuperação dessas versões não monta as duas partições
+do pendrive (`diskutil mount` falha; visto num MacBookAir7,2 com a Recuperação do Sonoma 14.8.9).
+A do Ventura ainda monta, e foi assim que o MacBookAir6,2 instalou. Para Sonoma, Sequoia e
+Tahoe, use o modo direto.
+
 | Partição | Formato | Conteúdo |
 | --- | --- | --- |
 | `OPENCORE` (2 GB) | FAT32 | OpenCore, Recuperação do macOS, `instalar.sh`, `aplicar-patches.sh`, `desfazer-patches.sh`, `LEIA-ME.txt`, `OpenCore-Patcher.pkg` |
 | `MACOS` (o resto) | exFAT | `InstallAssistant.pkg`, `instalar.sh` (e `Library/Packages/AutoPkg-Assets.pkg` com `--auto-post-install`) |
 
-### Modo direto (experimental: igual ao pendrive do OCLP original, sem Terminal)
+### Modo direto (igual ao pendrive do OCLP original, sem Terminal)
+
+Testado num MacBookAir7,2 com Sonoma 14.8.9. É o modo a usar a partir do Sonoma.
 
 A ferramenta grava ela mesma um volume HFS+ com o mesmo conteúdo que o `createinstallmedia`
 produz, lendo tudo de dentro do `InstallAssistant.pkg`: o app do instalador, o
-`SharedSupport.dmg`, a Recuperação daquela versão do macOS, o `boot.efi` da Apple e o marcador
-`.IAPhysicalMedia`. No Mac, o menu do OpenCore mostra a entrada **Install macOS ...**, e o botão
-de instalar usa o que está no pendrive.
+`SharedSupport.dmg` (que, como no pendrive da Apple, é o próprio `InstallAssistant.pkg` inteiro;
+só a imagem de dentro dele faz o instalador dizer *"danificado"*), a Recuperação daquela versão
+do macOS, o `boot.efi` da Apple e o marcador `.IAPhysicalMedia`. No Mac, o menu do OpenCore
+mostra a entrada **Install macOS ...**, e o botão de instalar usa o que está no pendrive.
 
 | Partição | Formato | Conteúdo |
 | --- | --- | --- |
 | `OPENCORE` (2 GB) | FAT32 | OpenCore, `LEIA-ME.txt`, `OpenCore-Patcher.pkg`, `aplicar-patches.sh`, `desfazer-patches.sh` e, como plano B, a Recuperação e o `instalar.sh` |
-| `Install macOS ...` (o resto) | HFS+ | volume de boot do instalador (o Windows não mostra esta partição); com `--auto-post-install`, também `Library/Packages/AutoPkg-Assets.pkg` |
+| `Install macOS ...` (o resto) | HFS+ | volume de boot do instalador (o Windows não mostra esta partição) e cópias do `instalar.sh` e do `desfazer-patches.sh`; com `--auto-post-install`, também `Library/Packages/AutoPkg-Assets.pkg` |
+
+As cópias dos scripts no volume HFS+ existem porque a Recuperação do Sonoma em diante não abre a
+partição `OPENCORE`. Iniciando pela entrada **Install macOS ...**, o volume aparece como
+`/Volumes/Image Volume` (ali a `OPENCORE` também abre). Pela Recuperação **OPENCORE (dmg)**, ele
+aparece com o próprio nome. Por exemplo: `sh "/Volumes/Image Volume/instalar.sh"`, com as aspas.
 
 Com `--auto-post-install`, em pendrives de 16 GB o `AutoPkg-Assets.pkg` não cabe junto com a
 partição de 2 GB do plano B; a ferramenta mantém o plano B e deixa o pacote de fora.

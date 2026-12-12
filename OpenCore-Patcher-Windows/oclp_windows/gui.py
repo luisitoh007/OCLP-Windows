@@ -129,7 +129,7 @@ class App:
         ttk.Checkbutton(frame, text="Incluir o instalador completo do macOS (baixa ~12 GB; o Mac instala sem internet; pendrive de 16 GB ou mais)",
                         variable=self.full_installer_var, command=self._update_hints).grid(row=0, column=0, columnspan=3, sticky="w")
         self.target_var.trace_add("write", lambda *_args: self._update_hints())
-        ttk.Checkbutton(frame, text="Pendrive inicia direto no instalador, como o do OCLP original, sem o passo do Terminal (experimental)",
+        ttk.Checkbutton(frame, text="Pendrive inicia direto no instalador, como o do OCLP original, sem o passo do Terminal (necessário a partir do Sonoma)",
                         variable=self.direct_var, command=self._update_hints).grid(row=1, column=0, columnspan=3, sticky="w")
         ttk.Checkbutton(frame, text="Levar o app OpenCore Legacy Patcher no pendrive, para os patches depois da instalação sem internet (baixa ~1 GB na primeira vez)",
                         variable=self.patcher_var).grid(row=2, column=0, columnspan=3, sticky="w")

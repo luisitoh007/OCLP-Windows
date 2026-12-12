@@ -53,6 +53,11 @@ no próprio pendrive.
 | Mac | macOS | Resultado |
 | --- | --- | --- |
 | MacBook Air 2013 (`MacBookAir6,2`) | Ventura 13.7.8 | Instalação pelo modo Terminal e patch de vídeo (HD 5000) com `aplicar-patches.sh`: funcionando |
+| MacBook Air 2017 (`MacBookAir7,2`) | Sonoma 14.8.9 | Instalação pelo modo direto (*Pendrive inicia direto no instalador*): funcionando |
+
+**Sonoma ou mais novo: use o modo direto.** A Recuperação do Sonoma não abre as partições FAT32 e
+exFAT que o Windows grava, então o modo Terminal (`sh /Volumes/OPENCORE/instalar.sh`) não funciona
+nessas versões. Detalhes no [LEIA-ME da ferramenta](OpenCore-Patcher-Windows/LEIA-ME.md#dois-jeitos-de-levar-o-instalador-completo).
 
 Os outros modelos usam o mesmo gerador de EFI do OCLP original, mas ainda não foram testados com
 esta ferramenta. **Se você usar, conte como foi** abrindo uma

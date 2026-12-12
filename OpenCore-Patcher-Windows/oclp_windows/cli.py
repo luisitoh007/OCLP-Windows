@@ -211,8 +211,8 @@ def main(argv: list = None) -> int:
     create.add_argument("--full-installer", action="store_true",
                         help="Com --disk: baixa o instalador completo do macOS (~12 GB) e grava numa segunda partição; o Mac não precisa de internet")
     create.add_argument("--installer-mode", choices=list(workflow.INSTALLER_MODES), default="terminal",
-                        help="Como o instalador completo vai no pendrive: 'terminal' (pkg em exFAT, aberto por um comando na Recuperação) "
-                             "ou 'direct' (volume HFS+ que inicia direto no instalador, como o do OCLP original; experimental, implica --full-installer)")
+                        help="Como o instalador completo vai no pendrive: 'terminal' (pkg em exFAT, aberto por um comando na Recuperação; só até o Ventura) "
+                             "ou 'direct' (volume HFS+ que inicia direto no instalador, como o do OCLP original; necessário a partir do Sonoma, implica --full-installer)")
     create.add_argument("--no-patcher", action="store_true",
                         help="Não levar no pendrive o app do OpenCore Legacy Patcher (~1 GB, baixado do GitHub); os patches pedem baixá-lo no Mac")
     create.add_argument("--auto-post-install", action="store_true",

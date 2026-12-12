@@ -151,6 +151,31 @@ def _needed_bytes(build: BuildResult, image: recovery.RecoveryImage) -> int:
     return total + 16 * 2 ** 20  # FAT32 cluster slack
 
 
+def _media_scripts(work_dir: Path, full: installer.FullInstaller, image_size: int, patches: bool) -> list:
+    """
+    Copies of instalar.sh (and desfazer-patches.sh) for the HFS+ installer volume:
+    [(path on the volume, local file), ...].
+
+    From macOS Sonoma on, the Recovery cannot mount FAT32 or exFAT: Apple moved
+    those file systems to user-space services, and 14.4 dropped the old kexts.
+    Seen on a MacBookAir7,2 with the 14.8.9 Recovery: 'diskutil mount' fails on
+    both partitions written by Windows. HFS+ still mounts there, so the scripts
+    also go on the installer volume. Both find their files through /Volumes/*.
+    """
+    folder = Path(work_dir) / "MediaScripts"
+    _remove(folder)
+    folder.mkdir(parents=True)
+    items = []
+    script = folder / installer.SCRIPT_NAME
+    script.write_bytes(installer.install_script(full, usb.DEFAULT_LABEL, image_size))
+    items.append((installer.SCRIPT_NAME, script))
+    if patches:
+        undo = folder / postinstall.UNDO_SCRIPT_NAME
+        undo.write_bytes(postinstall.undo_script(usb.DEFAULT_LABEL))
+        items.append((postinstall.UNDO_SCRIPT_NAME, undo))
+    return items
+
+
 def _undo_steps(label: str, has_recovery: bool) -> list:
     entry = f"'{label} (dmg)' (a Recuperação)" if has_recovery else "a Recuperação ou o instalador do macOS"
     return [
@@ -251,11 +276,27 @@ def _readme_direct(request: Request, build: BuildResult, full: installer.FullIns
         "   e, no menu do OpenCore, a entrada 'macOS Installer'.",
     ]
     lines += _post_install(6, kit, build.auto_patch, label, has_recovery)
+    scripts = [installer.SCRIPT_NAME] + ([postinstall.UNDO_SCRIPT_NAME] if build.auto_patch else [])
+    lines += [
+        f"Onde ficam os scripts. A Recuperação do macOS Sonoma e mais novos ('{usb.DEFAULT_LABEL} (dmg)') não abre",
+        f"a partição '{usb.DEFAULT_LABEL}' (FAT32) que o Windows grava: lá, 'sh /Volumes/{usb.DEFAULT_LABEL}/...' responde",
+        f"'No such file or directory'. Por isso o volume do instalador também leva {' e '.join(scripts)}.",
+        "O nome desse volume muda conforme a entrada escolhida no menu do OpenCore ('ls /Volumes' mostra):",
+        f"   - pela entrada '{media_volume}' (tela do instalador): /Volumes/Image Volume",
+        f"     (nessa tela a partição '{usb.DEFAULT_LABEL}' também abre);",
+        f"   - pela Recuperação '{usb.DEFAULT_LABEL} (dmg)': /Volumes/{media_volume}",
+        "Por exemplo, na tela do instalador:",
+        f"       sh \"/Volumes/Image Volume/{installer.SCRIPT_NAME}\"",
+        "",
+    ]
     if has_recovery:
         lines += [
-            f"Plano B, se a entrada '{media_volume}' não aparecer ou não iniciar:",
-            f"escolha '{usb.DEFAULT_LABEL} (dmg)' no menu do OpenCore (é a Recuperação), apague o disco interno",
-            "como no passo 3, abra Utilitários > Terminal e digite:",
+            f"Plano B, se o instalador disser 'danificado' ('damaged') ou a entrada '{media_volume}' não iniciar:",
+            "abra Utilitários > Terminal e rode o instalar.sh como acima, sempre com as aspas:",
+            f"       sh \"/Volumes/Image Volume/{installer.SCRIPT_NAME}\"       (tela do instalador)",
+            f"       sh \"/Volumes/{media_volume}/{installer.SCRIPT_NAME}\"       (Recuperação)",
+            "O script acerta a data do Mac (com a data errada o instalador se diz 'danificado') e abre o",
+            "instalador a partir do pendrive. Até o macOS Ventura, também funciona:",
             f"       sh /Volumes/{usb.DEFAULT_LABEL}/{installer.SCRIPT_NAME}",
             "",
         ]
@@ -633,17 +674,19 @@ def run(request: Request, builder: Builder = None, progress=None, cancel: thread
         logging.info("- Lendo o instalador para montar o volume de boot")
         try:
             install_media = installmedia.InstallMedia(package)
+            script_extras = _media_scripts(builder.work_dir, full, install_media.shared_support_size, build.auto_patch)
+            install_media.set_extras(script_extras)
             boot_mb = mediawriter.boot_partition_mb(request.disk.size, install_media.minimum_bytes())
             if auto_package is not None:
                 # Same place upstream uses. Not at the cost of the FAT32 partition
                 # that holds the fallback Recovery, though: a tight drive goes without.
-                install_media.set_extras([(f"{patcherpkg.PACKAGES_FOLDER}/{patcherpkg.AUTO_PACKAGE}", auto_package)])
+                install_media.set_extras(script_extras + [(f"{patcherpkg.PACKAGES_FOLDER}/{patcherpkg.AUTO_PACKAGE}", auto_package)])
                 try:
                     auto_on_media = mediawriter.boot_partition_mb(request.disk.size, install_media.minimum_bytes()) == boot_mb
                 except mediawriter.MediaWriterError:
                     auto_on_media = False
                 if not auto_on_media:
-                    install_media.set_extras()
+                    install_media.set_extras(script_extras)
                     logging.info(f"- Pendrive justo: {patcherpkg.AUTO_PACKAGE} não cabe no volume do instalador; a pós-instalação fica manual")
         except (installmedia.MediaError, mediawriter.MediaWriterError) as error:
             raise WorkflowError(str(error)) from error
@@ -662,7 +705,7 @@ def run(request: Request, builder: Builder = None, progress=None, cancel: thread
         except mediawriter.MediaWriterError as error:
             raise WorkflowError(str(error)) from error
         root = Path(f"{written['boot']}:\\")
-        media = {"volume": written["volume"], "image_size": install_media.shared.length}
+        media = {"volume": written["volume"], "image_size": install_media.shared_support_size}
         logging.info(f"- Volume '{written['volume']}' gravado ({written['files']} arquivos); FAT32 do OpenCore em {written['boot']}:")
         if boot_mb < usb.MEDIA_BOOT_PARTITION_MB:
             logging.info("- Pendrive justo: sem espaço para a Recuperação de plano B na partição do OpenCore")
